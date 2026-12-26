@@ -18,7 +18,7 @@ jobs:
       - name: Build WASM
         run: |
           mkdir -p docs
-          emcc -std=c++17 -O2 main.cpp -o docs/main.js \
+          em++ -std=c++17 -O2 main.cpp -o docs/main.js \
             --no-entry \
             -s MODULARIZE=1 \
             -s EXPORT_NAME=createSolver \
