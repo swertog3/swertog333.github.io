@@ -1,0 +1,162 @@
+<!DOCTYPE html> <!-- Объявляем HTML5. -->
+<html lang="ru"> <!-- Корневой элемент, язык русский. -->
+<head> <!-- Начало заголовка документа. -->
+<meta charset="UTF-8"> <!-- Кодировка UTF-8. -->
+<meta name="viewport" content="width=device-width, initial-scale=1.0"> <!-- Адаптивность. -->
+<title>Двойственный симплекс-метод (C++/WASM)</title> <!-- Заголовок вкладки. -->
+<style> <!-- Начало встроенных стилей. -->
+  body { font-family: 'Segoe UI', Arial, sans-serif; background: #f4f6f9; color: #1f2937; margin: 0; padding: 20px; } /* Общий стиль страницы. */
+  .container { max-width: 1100px; margin: 0 auto; background: #fff; padding: 24px; border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,0.08); } /* Контейнер. */
+  h1 { font-size: 22px; margin-top: 0; } /* Заголовок H1. */
+  h2 { font-size: 18px; margin-top: 24px; border-bottom: 2px solid #e5e7eb; padding-bottom: 6px; } /* Заголовок H2. */
+  .controls { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-bottom: 16px; } /* Панель управления. */
+  label { font-weight: 600; font-size: 14px; } /* Подписи. */
+  input[type=number], input[type=text] { padding: 6px 10px; border: 1px solid #d1d5db; border-radius: 6px; font-size: 14px; } /* Поля ввода. */
+  button { padding: 8px 16px; border: none; border-radius: 6px; background: #2563eb; color: #fff; font-weight: 600; cursor: pointer; font-size: 14px; } /* Кнопки. */
+  button.secondary { background: #6b7280; } /* Вторичные кнопки. */
+  table.matrix { border-collapse: collapse; margin: 8px 0; width: 100%; } /* Таблица ввода. */
+  table.matrix th, table.matrix td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: center; font-size: 14px; } /* Ячейки таблицы ввода. */
+  table.matrix th { background: #f1f5f9; } /* Заголовки таблицы ввода. */
+  table.matrix input { width: 68px; text-align: center; border: 1px solid #e2e8f0; border-radius: 4px; padding: 4px; } /* Поля внутри таблицы. */
+  .result-box { margin-top: 20px; padding: 16px; border-radius: 8px; background: #ecfdf5; border: 1px solid #10b981; } /* Зелёный блок результата. */
+  .result-box.error { background: #fef2f2; border-color: #ef4444; } /* Красный блок ошибки. */
+  .result-box.infeasible { background: #fffbeb; border-color: #f59e0b; } /* Жёлтый блок неразрешимости. */
+  .step-card { margin-top: 18px; padding: 14px; border: 1px solid #e2e8f0; border-radius: 8px; background: #fafafa; } /* Карточка шага. */
+  .step-expl { margin-bottom: 10px; font-size: 14px; color: #334155; } /* Пояснение шага. */
+  table.simplex { border-collapse: collapse; margin: 8px 0; background: #fff; } /* Симплекс-таблица. */
+  table.simplex th, table.simplex td { border: 1px solid #94a3b8; padding: 6px 10px; text-align: center; min-width: 56px; font-size: 14px; } /* Ячейки симплекс-таблицы. */
+  table.simplex th { background: #e2e8f0; } /* Заголовки симплекс-таблицы. */
+  .lead-row { background: #fef3c7 !important; } /* Подсветка ведущей строки. */
+  .lead-col { background: #dbeafe !important; } /* Подсветка ведущего столбца. */
+  .lead-pivot { background: #fde68a !important; font-weight: 800; outline: 2px solid #b45309; } /* Подсветка ведущего элемента. */
+  .delta-row { background: #f8fafc; font-weight: 700; } /* Строка оценок. */
+  .basis-tag { font-weight: 700; color: #1d4ed8; } /* Базисная переменная. */
+</style> <!-- Конец стилей. -->
+</head> <!-- Конец заголовка. -->
+<body> <!-- Начало тела. -->
+<div class="container"> <!-- Основной контейнер. -->
+  <h1>Двойственный симплекс-метод (C++ → WebAssembly)</h1> <!-- Заголовок страницы. -->
+  <div class="controls"> <!-- Панель управления. -->
+    <label>m (ограничений): <input type="number" id="m" value="3" min="1" max="10"></label> <!-- Поле m. -->
+    <label>n (переменных): <input type="number" id="n" value="5" min="1" max="15"></label> <!-- Поле n. -->
+    <button class="secondary" onclick="rebuildInputs(false)">Обновить таблицы ввода</button> <!-- Кнопка перестройки. -->
+    <button class="secondary" onclick="fillExample61()">Заполнить Пример 6.1</button> <!-- Кнопка примера. -->
+    <button onclick="solveProblem()">Решить двойственным симплекс-методом</button> <!-- Кнопка решения. -->
+  </div> <!-- Конец панели. -->
+  <div id="inputArea"></div> <!-- Область полей ввода. -->
+  <div id="outputArea"></div> <!-- Область вывода. -->
+</div> <!-- Конец контейнера. -->
+
+<script src="main.js"></script> <!-- Подключаем сгенерированный Emscripten JS. -->
+<script> <!-- Начало встроенного JS. -->
+let Solver = null;                    // Экземпляр WASM-модуля.
+
+createSolver().then(s => { Solver = s; rebuildInputs(true); }); // Загружаем WASM и строим поля.
+
+function rebuildInputs(loadExample) { // Строит поля ввода под текущие m и n.
+  const m = parseInt(document.getElementById('m').value) || 3; // Читаем m.
+  const n = parseInt(document.getElementById('n').value) || 5; // Читаем n.
+  let html = '<h2>Матрица A, вектор A0 = b и вектор c</h2>'; // Заголовок блока.
+  html += '<table class="matrix"><thead><tr><th>Строка</th>'; // Начало таблицы.
+  for (let j = 1; j <= n; j++) html += '<th>A' + j + '</th>'; // Столбцы A_j.
+  html += '<th>A0 (b_i)</th></tr></thead><tbody>'; // Столбец b.
+  for (let i = 1; i <= m; i++) { // Строки m.
+    html += '<tr><td><b>Огр. ' + i + '</b></td>'; // Номер строки.
+    for (let j = 1; j <= n; j++) html += '<td><input type="text" id="a_' + i + '_' + j + '" value="0"></td>'; // Поля a_ij.
+    html += '<td><input type="text" id="b_' + i + '" value="0"></td></tr>'; // Поле b_i.
+  } // Конец строк.
+  html += '</tbody></table>'; // Конец таблицы A,b.
+
+  html += '<h2>Вектор c</h2><table class="matrix"><thead><tr>'; // Заголовок c.
+  for (let j = 1; j <= n; j++) html += '<th>c' + j + '</th>'; // Заголовки c_j.
+  html += '</tr></thead><tbody><tr>'; // Строка c.
+  for (let j = 1; j <= n; j++) html += '<td><input type="text" id="c_' + j + '" value="0"></td>'; // Поля c.
+  html += '</tr></tbody></table>'; // Конец таблицы c.
+
+  html += '<h2>Начальный базис</h2><div class="controls"><label>Номера столбцов через запятую: '; // Заголовок базиса.
+  let defBasis = []; // Базис по умолчанию.
+  for (let i = 0; i < m; i++) defBasis.push(Math.min(i + Math.max(1, n - m + 1), n)); // Последние m столбцов.
+  html += '<input type="text" id="basisInput" style="width:180px" value="' + defBasis.join(',') + '"></label></div>'; // Поле базиса.
+  document.getElementById('inputArea').innerHTML = html; // Обновляем DOM.
+  if (loadExample) fillExample61(); // При первой загрузке заполняем Пример 6.1.
+} // Конец rebuildInputs.
+
+function fillExample61() { // Заполняет поля данными Примера 6.1.
+  document.getElementById('m').value = 3; // m = 3.
+  document.getElementById('n').value = 5; // n = 5.
+  rebuildInputs(false); // Перестраиваем поля.
+  const A = [[-2,-2,0,0,2],[-2,2,1,0,0],[-4,2,0,1,0]]; // Матрица A.
+  const b = [-1,-2,-1]; // Вектор b.
+  const c = [-1,-10,0,0,0]; // Вектор c.
+  for (let i = 0; i < 3; i++) { // Заполняем A и b.
+    for (let j = 0; j < 5; j++) document.getElementById('a_' + (i+1) + '_' + (j+1)).value = A[i][j]; // a_ij.
+    document.getElementById('b_' + (i+1)).value = b[i]; // b_i.
+  } // Конец A,b.
+  for (let j = 0; j < 5; j++) document.getElementById('c_' + (j+1)).value = c[j]; // Заполняем c.
+  document.getElementById('basisInput').value = '3,4,5'; // Базис A3,A4,A5.
+} // Конец fillExample61.
+
+function solveProblem() { // Отправляет задачу в WASM.
+  if (!Solver) { alert('WASM ещё загружается, подождите секунду'); return; } // Если модуль не готов.
+  const m = parseInt(document.getElementById('m').value); // Читаем m.
+  const n = parseInt(document.getElementById('n').value); // Читаем n.
+  let lines = [m + ' ' + n, document.getElementById('basisInput').value.trim()]; // Первые две строки запроса.
+  for (let i = 1; i <= m; i++) { // Строки A.
+    let row = []; // Временная строка.
+    for (let j = 1; j <= n; j++) row.push(document.getElementById('a_' + i + '_' + j).value.trim()); // Собираем a_ij.
+    lines.push(row.join(' ')); // Добавляем строку A.
+  } // Конец A.
+  let bRow = []; // Вектор b.
+  for (let i = 1; i <= m; i++) bRow.push(document.getElementById('b_' + i).value.trim()); // Собираем b.
+  lines.push(bRow.join(' ')); // Добавляем b.
+  let cRow = []; // Вектор c.
+  for (let j = 1; j <= n; j++) cRow.push(document.getElementById('c_' + j).value.trim()); // Собираем c.
+  lines.push(cRow.join(' ')); // Добавляем c.
+  const payload = lines.join('\n'); // Тело запроса.
+
+  document.getElementById('outputArea').innerHTML = '<p>Вычисление (WASM)...</p>'; // Индикатор.
+  try { // Пытаемся вызвать C++.
+    const jsonStr = Solver.ccall('solve_cstr', 'string', ['string'], [payload]); // Вызов WASM-функции.
+    const data = JSON.parse(jsonStr); // Парсим JSON.
+    renderResult(data, n); // Отрисовываем.
+  } catch (err) { // Если ошибка,
+    document.getElementById('outputArea').innerHTML =
+      '<div class="result-box error">Ошибка: ' + err + '</div>'; // Показываем.
+  } // Конец try/catch.
+} // Конец solveProblem.
+
+function renderResult(data, n) { // Отрисовка результата.
+  const out = document.getElementById('outputArea'); // Контейнер вывода.
+  let html = ''; // Аккумулятор HTML.
+  if (data.status === 'error') html += '<div class="result-box error"><b>Ошибка:</b> ' + data.message + '</div>'; // Ошибка.
+  else if (data.status === 'infeasible') html += '<div class="result-box infeasible"><b>Нет допустимых решений:</b> ' + data.message + '</div>'; // Теорема 6.4.
+  else if (data.status === 'optimal') html += '<div class="result-box"><b>Оптимум:</b> x* = (' + data.solution.join(', ') + '), Z_max = ' + data.objective + '</div>'; // Оптимум.
+  if (data.steps) { // Если есть таблицы,
+    html += '<h2>Симплекс-таблицы</h2>'; // заголовок.
+    data.steps.forEach((st, idx) => { // По шагам.
+      html += '<div class="step-card"><div class="step-expl"><b>Шаг ' + idx + ':</b> ' + st.explanation + '</div>'; // Пояснение.
+      html += '<table class="simplex"><thead><tr><th>№</th><th>Базис</th><th>C_баз</th><th>A0</th>'; // Шапка.
+      for (let j = 1; j <= n; j++) html += '<th>A' + j + '</th>'; // A_j.
+      html += '</tr></thead><tbody>'; // Конец шапки.
+      for (let i = 0; i < st.table.length - 1; i++) { // Строки псевдоплана.
+        const lr = (i === st.leadRow); // Ведущая строка?
+        html += '<tr class="' + (lr ? 'lead-row' : '') + '"><td>' + (i+1) + '</td><td class="basis-tag">A' + (st.basis[i]+1) + '</td><td>' + (st.c_basis ? st.c_basis[i] : '') + '</td>'; // Первые ячейки.
+        for (let j = 0; j <= n; j++) { // Ячейки.
+          const lc = (j === st.leadCol); // Ведущий столбец?
+          const pv = lr && lc; // Ведущий элемент?
+          let cls = pv ? 'lead-pivot' : (lc ? 'lead-col' : ''); // Класс подсветки.
+          let val = st.table[i][j]; if (pv) val = '"' + val + '"'; // Кавычки у ведущего.
+          html += '<td class="' + cls + '">' + val + '</td>'; // Ячейка.
+        } // Конец ячеек.
+        html += '</tr>'; // Конец строки.
+      } // Конец строк.
+      html += '<tr class="delta-row"><td>—</td><td>Δ</td><td>—</td>'; // Строка Δ.
+      for (let j = 0; j <= n; j++) html += '<td>' + st.table[st.table.length-1][j] + '</td>'; // Оценки.
+      html += '</tr></tbody></table></div>'; // Конец таблицы.
+    }); // Конец шагов.
+  } // Конец steps.
+  out.innerHTML = html; // Вставляем HTML.
+} // Конец renderResult.
+</script> <!-- Конец встроенного JS. -->
+</body> <!-- Конец тела. -->
+</html> <!-- Конец документа. -->
